@@ -52,9 +52,13 @@ void renderDosingPage(const DisplayModel& m, LcdLine lines[kLcdRows]) {
   appendFixed(lines[2], sizeof(LcdLine), m.totalWaterM3, decimals);
   appendFlash(lines[2], sizeof(LcdLine), CLARA_F(" m3"));
 
-  appendFlash(lines[3], sizeof(LcdLine), CLARA_F("Target FRC: "));
+  // TC = total chlorine: the dose Clara adds to the water. The free residual
+  // chlorine (FRC) is lower: it is measured ~30 min later and depends on the
+  // chlorine demand of the water. ("Target Total Chlorine" needs 21+ columns.)
+  appendFlash(lines[3], sizeof(LcdLine), CLARA_F("Target TC: "));
   appendFixed(lines[3], sizeof(LcdLine), m.targetFrcMgL, 2);
-  appendFlash(lines[3], sizeof(LcdLine), CLARA_F("mg/L"));
+  // "10.00 mg/L" would need 21 columns: drop the space from 10 mg/L up.
+  appendFlash(lines[3], sizeof(LcdLine), m.targetFrcMgL < 9.995f ? CLARA_F(" mg/L") : CLARA_F("mg/L"));
 }
 
 /**

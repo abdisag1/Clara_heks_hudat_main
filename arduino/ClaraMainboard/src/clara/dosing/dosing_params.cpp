@@ -35,7 +35,7 @@ const char kUnitLpm[] CLARA_PROGMEM = "L/min";
 const char kUnitNone[] CLARA_PROGMEM = "";
 const char kUnitStepRate[] CLARA_PROGMEM = "steps/s";
 
-const char kHelpTargetFrc[] CLARA_PROGMEM = "chlorine to add to the water";
+const char kHelpTargetFrc[] CLARA_PROGMEM = "total chlorine to add to the water";
 const char kHelpNaclO[] CLARA_PROGMEM = "strength of produced NaClO";
 const char kHelpInterval[] CLARA_PROGMEM = "dosing control period";
 const char kHelpStepsRev[] CLARA_PROGMEM = "driver microsteps per revolution";

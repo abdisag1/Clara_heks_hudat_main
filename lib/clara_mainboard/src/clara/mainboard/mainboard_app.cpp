@@ -45,6 +45,9 @@ MainboardApp::MainboardApp(const Clock& clock, MainboardIo& io, DosingLinkPort& 
       bootMs_(0),
       lastReplyPollMs_(0),
       remote_(link),
+      serialInput_(),
+      remoteListening_(false),
+      restartRequested_(false),
       status_() {}
 
 void MainboardApp::begin() {
@@ -54,13 +57,18 @@ void MainboardApp::begin() {
   loadCalibration();
   applyParams();
 
+  const uint8_t restartFlag = eeprom_.read(kEepromRestartFlagAddress);
+  status_.restartedByCommand = restartFlag == kRestartFromUsb || restartFlag == kRestartFromRemote;
+  if (restartFlag != kRestartNone) eeprom_.update(kEepromRestartFlagAddress, kRestartNone);
+
   // Resume an interrupted batch, if any.
   uint8_t saved[kCycleProgressSize];
   if (progressStore_.load(saved)) {
     CycleProgress progress = decodeProgress(saved);
     // A transfer fault is not a batch: it is kept even with resume_batch = 0.
     const bool interrupted = progress.state != kStateStandby && progress.state != kStateTransferFault;
-    if (interrupted && params_.get(kResumeBatch) < 0.5f) {
+    // A commanded restart is not a power cut: the batch always continues.
+    if (interrupted && params_.get(kResumeBatch) < 0.5f && !status_.restartedByCommand) {
       // Resume disabled: start in standby, but keep the batch counter and the
       // electrode polarity so the reversal schedule stays correct.
       progress.state = kStateStandby;
@@ -78,6 +86,12 @@ void MainboardApp::begin() {
   // Level sensors start "empty"; they must be stable for level_debounce seconds.
   for (uint8_t i = 0; i < kLevelSensorCount; ++i) levelFilters_[i].reset(false);
   io_.setChemicalAvailableSignal(false);
+
+  // The USB console has the serial input first (see serial_input.h).
+  serialInput_.begin(nowMs);
+  remoteListening_ = false;
+  io_.setRemoteListening(false);
+  if (restartFlag == kRestartFromRemote) selectRemoteInput();  // the remote unit restarted us: keep listening
 
   sensorTimer_.start(nowMs);
   voltageTimer_.start(nowMs);
@@ -126,6 +140,33 @@ void MainboardApp::applyParams() {
   for (uint8_t i = 0; i < kLevelSensorCount; ++i) levelFilters_[i].setRequiredSamples(debounceSamples);
 
   reportTimer_.setPeriod(static_cast<uint32_t>(params_.get(kReportIntervalS)) * 1000ul);
+
+  serialInput_.configure(params_.get(kRemoteCal) >= 0.5f, static_cast<uint32_t>(params_.get(kUsbWindowMin)) * 60000ul,
+                         static_cast<uint32_t>(params_.get(kUsbIdleMin)) * 60000ul);
+  applySerialInputMode();
+}
+
+void MainboardApp::applySerialInputMode() {
+  const bool listening = serialInput_.mode() == SerialInputSwitch::kRemote;
+  if (listening == remoteListening_) return;
+  remoteListening_ = listening;
+  io_.setRemoteListening(listening);
+}
+
+void MainboardApp::requestRestart(bool fromRemote) {
+  const uint32_t nowMs = clock_.millis();
+  // Save the exact position: the batch continues at the same minute.
+  uint8_t bytes[kCycleProgressSize];
+  encodeProgress(cycle_.progress(nowMs, true), bytes);
+  progressStore_.save(bytes);
+  eeprom_.update(kEepromRestartFlagAddress, fromRemote ? kRestartFromRemote : kRestartFromUsb);
+  restartRequested_ = true;
+}
+
+bool MainboardApp::selectRemoteInput() {
+  const bool ok = serialInput_.selectRemote();
+  applySerialInputMode();
+  return ok;
 }
 
 void MainboardApp::saveAndApplyParams() {
@@ -149,6 +190,8 @@ void MainboardApp::update() {
     pollDosingBoard(nowMs);
   }
   remote_.update(nowMs);
+  serialInput_.update(nowMs);
+  applySerialInputMode();
 
   CycleInputs inputs;
   inputs.productionBottleFull = status_.levels[0];
